@@ -10,6 +10,7 @@ let pinDropTarget = null; // 모달 열려있는 동안 지도 클릭 좌표 저
 let lastGeocodedAddress = null; // 현재 pinDropTarget이 어떤 주소 기준으로 설정됐는지 추적 (주소 변경 시 자동 재검색용)
 let currentVisits = []; // 모달에 열려있는 지점의 방문 기록 (실시간 구독 결과)
 let visitsUnsub = null; // 모달이 열려있는 동안의 방문 기록 구독 해제 함수
+let visitLogSignature = null; // 모달에 그려진 방문 기록의 상태 (메모만 바뀐 경우 다시 그리지 않기 위함)
 
 const $ = (sel) => document.querySelector(sel);
 const $all = (sel) => Array.from(document.querySelectorAll(sel));
@@ -107,6 +108,7 @@ async function subscribeToData() {
     allBranches = branches;
     refreshAssigneeFilterOptions(branches);
     renderAll();
+    window.VisitStats.refresh();
   });
 }
 
@@ -114,6 +116,7 @@ async function subscribeToVisits() {
   await window.Store.onAllVisitsChange((visits) => {
     allVisits = visits;
     renderRecentVisits();
+    window.VisitStats.refresh();
   });
 }
 
@@ -395,7 +398,7 @@ function renderRecentVisits() {
       : `입장 ${formatVisitTime(v.checkIn)} · 진행중`;
     li.innerHTML = `
       <strong>${v.branchName || "(지점명 없음)"}</strong>
-      <span class="recent-visit-meta">${timeLabel}${v.createdBy ? ` · ${v.createdBy}` : ""}</span>
+      <span class="recent-visit-meta">${timeLabel}${v.createdBy ? ` · ${v.createdBy}` : ""}${v.outcome ? ` · ${v.outcome}` : ""}</span>
     `;
     li.addEventListener("click", () => {
       window.MapModule.focusBranch(v.branchId);
@@ -709,11 +712,23 @@ function stopVisitsSubscription() {
     visitsUnsub = null;
   }
   currentVisits = [];
+  visitLogSignature = null;
 }
 
 function renderVisitLog(visits) {
   const ul = $("#visit-log-list");
   const sorted = [...visits].sort((a, b) => (b.checkIn || "").localeCompare(a.checkIn || ""));
+  // 메모만 바뀐 경우에는 목록을 다시 그리지 않습니다. 메모를 쓰고 바로 "방문 결과"를
+  // 누르면 메모 저장 때문에 선택 상자가 새로 그려져 클릭이 무시되는 것을 막습니다.
+  const signature = JSON.stringify(sorted.map((v) => [v.id, v.checkIn, v.checkOut, v.outcome || ""]));
+  if (signature === visitLogSignature) {
+    $all(".visit-log-item-note").forEach((el) => {
+      const visit = visits.find((v) => v.id === el.dataset.id);
+      if (visit && el !== document.activeElement) el.value = visit.note || "";
+    });
+    return;
+  }
+  visitLogSignature = signature;
   if (!sorted.length) {
     ul.innerHTML = `<li class="empty">방문 기록이 없습니다. "입장" 버튼을 눌러 기록을 시작하세요.</li>`;
     return;
@@ -729,6 +744,12 @@ function renderVisitLog(visits) {
           </span>
           <button type="button" class="visit-log-item-delete" data-id="${v.id}">삭제</button>
         </div>
+        <label class="visit-log-item-outcome-row">방문 결과
+          <select class="visit-log-item-outcome" data-id="${v.id}">
+            <option value="">${window.VisitStats.NO_OUTCOME}</option>
+            ${window.VisitStats.OUTCOMES.map((o) => `<option value="${o}" ${v.outcome === o ? "selected" : ""}>${o}</option>`).join("")}
+          </select>
+        </label>
         <textarea class="visit-log-item-note" data-id="${v.id}" rows="2" placeholder="방문 메모 입력...">${v.note || ""}</textarea>
       </li>
     `
@@ -744,6 +765,13 @@ function renderVisitLog(visits) {
       window.SheetsImport.pushVisitLogToSheet("note", { visitId: id, note: el.value }).catch((err) =>
         console.warn("구글시트 방문기록 메모 동기화 실패:", err.message)
       );
+    });
+  });
+
+  // 방문 결과는 앱에만 저장합니다 (구글시트 "방문기록" 탭에는 결과 열이 없음).
+  $all(".visit-log-item-outcome").forEach((el) => {
+    el.addEventListener("change", async () => {
+      await window.Store.updateVisit(el.dataset.id, { outcome: el.value });
     });
   });
 
@@ -772,6 +800,10 @@ function initVisitLogEvents() {
       checkIn: now,
       checkOut: null,
       note: "",
+      outcome: "",
+      // 나중에 병원이 목록에서 삭제돼도 집계할 수 있도록 업체·지역을 함께 남깁니다.
+      competitorName: (branch && branch.competitorName) || "",
+      competitorRegion: (branch && branch.competitorRegion) || "",
       createdBy,
     });
     window.SheetsImport.pushVisitLogToSheet("checkin", {
@@ -1112,6 +1144,7 @@ function init() {
   initCompetitorImportEvents();
   initRouteEvents();
   initTopBarEvents();
+  window.VisitStats.init(() => ({ visits: allVisits, branches: allBranches }));
   // 지도(네이버 지도) 초기화가 데이터 로드보다 늦게 끝나는 경우, 데이터가 먼저 도착하면
   // isReady()가 false라서 마커 렌더링이 누락됩니다. 지도가 준비되는 즉시 한 번 더
   // 렌더링해 마커가 누락되지 않도록 합니다.

@@ -1,6 +1,6 @@
 // 간단한 오프라인 캐싱 — 정적 파일을 캐시해 홈화면 설치 후에도 앱 셸이 빠르게 열리도록 함.
 // Firestore/네이버 지도 실시간 데이터는 캐싱하지 않음(항상 네트워크 사용).
-const CACHE_NAME = "sba-cache-v13";
+const CACHE_NAME = "sba-cache-v14";
 const ASSETS = [
   "./",
   "./index.html",
@@ -12,6 +12,7 @@ const ASSETS = [
   "./js/route.js",
   "./js/sheets-import.js",
   "./js/notifications.js",
+  "./js/visit-stats.js",
   "./js/main.js",
   "./manifest.json",
 ];

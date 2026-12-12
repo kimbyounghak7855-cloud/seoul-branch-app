@@ -198,6 +198,26 @@ body {
 .visit-log-item-delete { background: none; border: none; color: var(--muted); cursor: pointer; font-size: 12px; padding: 0; }
 .visit-log-item-delete:hover { color: #ef4444; }
 
+#branch-form .visit-log-item-outcome-row { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+#branch-form .visit-log-item-outcome { width: auto; padding: 4px 6px; font-size: 12px; }
+
+/* ---------- 이탈업체 방문 집계 ---------- */
+.visit-stats-box { width: 820px; }
+.visit-stats-box h2 { cursor: default; }
+.visit-stats-box h3 { font-size: 14px; margin: 14px 0 6px; }
+.visit-stats-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
+.visit-stats-controls select, .visit-stats-controls input {
+  padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; font-size: 13px;
+}
+.visit-stats-controls .btn-primary { color: white; background: var(--primary); }
+.visit-stats-controls .btn-primary:disabled { opacity: 0.4; cursor: not-allowed; }
+.visit-stats-scroll { overflow-x: auto; }
+.visit-stats-table { width: 100%; border-collapse: collapse; font-size: 13px; white-space: nowrap; }
+.visit-stats-table th, .visit-stats-table td { border: 1px solid var(--border); padding: 6px 8px; text-align: right; }
+.visit-stats-table th { background: #f1f5f9; font-weight: 600; }
+.visit-stats-table th:first-child, .visit-stats-table td:first-child { text-align: left; }
+.visit-stats-table tfoot td { font-weight: 700; background: #f8fafc; }
+
 /* ---------- 모바일 반응형 ---------- */
 @media (max-width: 768px) {
   #layout { position: relative; }
