@@ -191,15 +191,16 @@ body {
 .visit-log-item { background: #fff; border: 1px solid var(--border); border-radius: 6px; padding: 8px; }
 .visit-log-item-row { display: flex; align-items: center; justify-content: space-between; font-size: 12px; }
 .visit-log-item-time { color: var(--muted); }
-.visit-log-item-time .ongoing { color: var(--primary); font-weight: 600; }
-.visit-log-item textarea {
-  width: 100%; margin-top: 6px; font-size: 12px; resize: vertical; box-sizing: border-box;
-}
-.visit-log-item-delete { background: none; border: none; color: var(--muted); cursor: pointer; font-size: 12px; padding: 0; }
+.visit-log-item-row > span:last-child:not(.visit-log-item-time) { flex-shrink: 0; margin-left: 8px; }
+.visit-log-item-outcome { font-size: 12px; font-weight: 600; margin-top: 4px; }
+.visit-log-item-note { font-size: 13px; margin-top: 4px; white-space: pre-wrap; word-break: break-word; }
+.visit-log-item-edit, .visit-log-item-delete { white-space: nowrap; background: none; border: none; color: var(--muted); cursor: pointer; font-size: 12px; padding: 0; }
 .visit-log-item-delete:hover { color: #ef4444; }
-
-#branch-form .visit-log-item-outcome-row { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
-#branch-form .visit-log-item-outcome { width: auto; padding: 4px 6px; font-size: 12px; }
+#visit-form { background: #fff; border: 1px solid var(--primary); border-radius: 6px; padding: 4px 10px 10px; margin-top: 10px; }
+#visit-form[hidden] { display: none; }
+.visit-log .btn-primary { color: white; background: var(--primary); }
+#visit-form .modal-actions { margin-top: 10px; }
+#google-login-btn { display: flex; justify-content: center; min-height: 44px; margin-top: 12px; }
 
 /* ---------- 이탈업체 방문 집계 ---------- */
 .visit-stats-box { width: 820px; }

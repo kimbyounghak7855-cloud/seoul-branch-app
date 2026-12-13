@@ -5,7 +5,9 @@
 // 운영 환경에서는 반드시 Firebase Auth로 전환하세요).
 // ============================================================
 
-const DEMO = window.APP_CONFIG.IS_DEMO_MODE;
+// 구글 시트 모드: 구글 계정으로 로그인하고, 허용된 사람인지는 시트 스크립트가 확인합니다.
+const SHEET = window.APP_CONFIG.IS_SHEET_MODE;
+const DEMO = window.APP_CONFIG.IS_DEMO_MODE && !SHEET;
 const LS_SESSION_KEY = "sba_session";
 const LS_LOCAL_ACCOUNTS_KEY = "sba_accounts";
 
@@ -71,7 +73,42 @@ async function logIn(email, password) {
   return cred.user;
 }
 
+function loadGoogleLogin() {
+  return new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "https://accounts.google.com/gsi/client";
+    script.onload = resolve;
+    script.onerror = () =>
+      reject(new Error("구글 로그인 버튼을 불러오지 못했습니다. 인터넷 연결을 확인하고 새로고침해주세요."));
+    document.head.appendChild(script);
+  });
+}
+
+// 구글 로그인 버튼을 그립니다. 성공하면 onUser(사용자), 실패하면 onError(안내문)를 부릅니다.
+async function renderGoogleButton(container, onUser, onError) {
+  try {
+    await loadGoogleLogin();
+    window.google.accounts.id.initialize({
+      client_id: window.APP_CONFIG.GOOGLE_CLIENT_ID,
+      callback: async (response) => {
+        try {
+          onUser(await window.SheetDb.login(response.credential));
+        } catch (err) {
+          onError(err.message);
+        }
+      },
+    });
+    window.google.accounts.id.renderButton(container, { theme: "filled_blue", size: "large", locale: "ko", width: 280 });
+  } catch (err) {
+    onError(err.message);
+  }
+}
+
 async function logOut() {
+  if (SHEET) {
+    window.SheetDb.logout();
+    return;
+  }
   if (DEMO) {
     localStorage.removeItem(LS_SESSION_KEY);
     return;
@@ -91,6 +128,7 @@ function setSession(account) {
 // (Admin SDK/Cloud Functions 필요) 여기서는 아무 동작도 하지 않습니다. 대신
 // store.js의 users 문서 삭제로 앱 접근 자체를 차단합니다(main.js 참고).
 async function deleteAccount(uid) {
+  if (SHEET) return; // 사용자 탭에서 지우면(Store.deleteUser) 바로 막힙니다.
   if (DEMO) {
     const accounts = readAccounts().filter((a) => a.uid !== uid);
     writeAccounts(accounts);
@@ -113,6 +151,10 @@ function getSession() {
 }
 
 async function onAuthChange(callback) {
+  if (SHEET) {
+    callback(window.SheetDb.getUser());
+    return;
+  }
   if (DEMO) {
     callback(getSession());
     return;
@@ -122,4 +164,4 @@ async function onAuthChange(callback) {
   onAuthStateChanged(firebaseAuth, (user) => callback(user));
 }
 
-window.Auth = { signUp, logIn, logOut, getSession, onAuthChange, deleteAccount, isDemo: DEMO };
+window.Auth = { signUp, logIn, logOut, getSession, onAuthChange, deleteAccount, renderGoogleButton, isDemo: DEMO };

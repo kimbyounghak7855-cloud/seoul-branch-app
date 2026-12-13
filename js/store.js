@@ -6,7 +6,10 @@
 // 다른 화면 코드는 모드를 신경쓰지 않아도 됩니다.
 // ============================================================
 
-const DEMO = window.APP_CONFIG.IS_DEMO_MODE;
+// 구글 시트 모드에서는 방문 기록·사용자만 시트(sheet-db.js)를 쓰고, 지점 목록과
+// 상태·담당자·메모는 데모 모드와 똑같이 이 기기에 저장합니다.
+const SHEET = window.APP_CONFIG.IS_SHEET_MODE;
+const DEMO = window.APP_CONFIG.IS_DEMO_MODE || SHEET;
 const LS_BRANCHES_KEY = "sba_branches";
 const LS_USERS_KEY = "sba_users";
 
@@ -145,6 +148,43 @@ async function deleteBranch(id) {
 // ---------- 방문 기록(visit) — 지점별 입장/퇴장 이력 ----------
 
 const LS_VISITS_KEY = "sba_visits";
+const LS_UPLOADED_KEY = "sba_visits_uploaded"; // 시트로 올린 예전 기록의 id
+
+// 방문 기록의 branchId에 넣는 병원 번호. 지점 id는 기기마다 다르게 만들어지므로
+// 시트로 공유할 때는 원본 명단의 번호를 씁니다.
+function branchKey(branch) {
+  return SHEET ? branch.competitorKey || branch.sheetKey || branch.id : branch.id;
+}
+
+// 구글 시트를 쓰기 전에 이 기기에만 저장한 방문 기록 중 아직 올리지 않은 것
+function getLegacyVisits() {
+  if (!SHEET) return [];
+  const uploaded = new Set(readLocal(LS_UPLOADED_KEY));
+  return readLocal(LS_VISITS_KEY).filter((v) => v.checkIn && !uploaded.has(v.id));
+}
+
+// 원래 기록은 지우지 않고, 올린 id만 따로 적어 둡니다.
+function uploadLegacyVisits() {
+  const legacy = getLegacyVisits();
+  const branchById = new Map(readLocal(LS_BRANCHES_KEY).map((b) => [b.id, b]));
+  window.SheetDb.importVisits(
+    legacy.map((v) => {
+      const branch = branchById.get(v.branchId) || {};
+      return {
+        id: v.id,
+        branchId: branch.id ? branchKey(branch) : v.branchId,
+        branchName: v.branchName || branch.name || "(병원명 없음)",
+        checkIn: v.checkIn,
+        outcome: v.outcome || "",
+        note: v.note || "",
+        nextVisit: v.nextVisit || "",
+        competitorName: v.competitorName || branch.competitorName || "",
+        competitorRegion: v.competitorRegion || branch.competitorRegion || "",
+      };
+    })
+  );
+  writeLocal(LS_UPLOADED_KEY, readLocal(LS_UPLOADED_KEY).concat(legacy.map((v) => v.id)));
+}
 const visitListeners = []; // { branchId, callback } — 지점별 구독 (모달 열려있는 동안)
 const allVisitsListeners = []; // 전체 방문기록 구독 (사이드바 "최근 방문 기록" 패널)
 
@@ -157,6 +197,7 @@ function notifyVisits(branchId) {
 }
 
 async function onVisitsChange(branchId, callback) {
+  if (SHEET) return window.SheetDb.onVisits((all) => callback(all.filter((v) => v.branchId === branchId)));
   await initFirebaseIfNeeded();
   if (DEMO) {
     const listener = { branchId, callback };
@@ -176,6 +217,7 @@ async function onVisitsChange(branchId, callback) {
 }
 
 async function onAllVisitsChange(callback) {
+  if (SHEET) return window.SheetDb.onVisits(callback);
   await initFirebaseIfNeeded();
   if (DEMO) {
     allVisitsListeners.push(callback);
@@ -193,6 +235,7 @@ async function onAllVisitsChange(callback) {
 }
 
 async function addVisit(data) {
+  if (SHEET) return window.SheetDb.saveVisit({ ...data, id: crypto.randomUUID() });
   await initFirebaseIfNeeded();
   const now = new Date().toISOString();
   if (DEMO) {
@@ -212,7 +255,9 @@ async function addVisit(data) {
   return ref.id;
 }
 
+// 구글 시트 모드에서는 기록 전체를 보내므로 data에 기록의 모든 항목이 있어야 합니다.
 async function updateVisit(id, data) {
+  if (SHEET) return window.SheetDb.saveVisit({ ...data, id });
   await initFirebaseIfNeeded();
   const now = new Date().toISOString();
   if (DEMO) {
@@ -230,6 +275,7 @@ async function updateVisit(id, data) {
 }
 
 async function deleteVisit(id) {
+  if (SHEET) return window.SheetDb.deleteVisit(id);
   await initFirebaseIfNeeded();
   if (DEMO) {
     const list = readLocal(LS_VISITS_KEY);
@@ -250,7 +296,23 @@ function notifyUsers() {
   userListeners.forEach((cb) => cb(list));
 }
 
+// 구글 시트 모드: 사용자 목록은 관리자만 볼 수 있습니다. 내 권한이 빠졌는지는
+// 서버가 요청마다 확인하므로(sheet-db.js) 직원에게는 목록을 주지 않습니다.
+let sheetUsersCallback = null;
+
+async function refreshSheetUsers() {
+  const me = window.SheetDb.getUser();
+  if (!me || me.role !== "admin" || !sheetUsersCallback) return;
+  const { users } = await window.SheetDb.call("listUsers");
+  sheetUsersCallback(users.map((u) => ({ ...u, id: u.email })));
+}
+
 async function onUsersChange(callback) {
+  if (SHEET) {
+    sheetUsersCallback = callback;
+    await refreshSheetUsers().catch((err) => console.warn("사용자 목록을 불러오지 못했습니다:", err.message));
+    return () => (sheetUsersCallback = null);
+  }
   await initFirebaseIfNeeded();
   if (DEMO) {
     userListeners.push(callback);
@@ -268,6 +330,10 @@ async function onUsersChange(callback) {
 }
 
 async function upsertUser(idOrUid, data) {
+  if (SHEET) {
+    await window.SheetDb.call("setUserRole", { email: idOrUid, role: data.role });
+    return refreshSheetUsers();
+  }
   await initFirebaseIfNeeded();
   if (DEMO) {
     const list = readLocal(LS_USERS_KEY);
@@ -284,6 +350,10 @@ async function upsertUser(idOrUid, data) {
 
 // 관리자가 사용자를 탈퇴(추방) 처리 — users 문서를 제거하면 앱 접근 권한이 즉시 차단됩니다.
 async function deleteUser(id) {
+  if (SHEET) {
+    await window.SheetDb.call("removeUser", { email: id });
+    return refreshSheetUsers();
+  }
   await initFirebaseIfNeeded();
   if (DEMO) {
     const list = readLocal(LS_USERS_KEY).filter((u) => u.id !== id);
@@ -297,6 +367,9 @@ async function deleteUser(id) {
 
 window.Store = {
   isDemo: DEMO,
+  branchKey,
+  getLegacyVisits,
+  uploadLegacyVisits,
   onBranchesChange,
   addBranch,
   addBranchesBulk,

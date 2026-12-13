@@ -142,7 +142,7 @@ async function pushNoteToSheet(sheetKey, note) {
 }
 
 // 방문기록 전용 구글시트(DATA_SHEET_PROXY_URL)에 데이터를 반영하는 공통 함수.
-// entity: "visit"(방문기록 탭) 또는 "branch"(지점목록 탭).
+// entity: "branch"(지점목록 탭). 방문 기록은 sheet-db.js가 맡습니다.
 // google-apps-script/visit-log.gs 를 배포해 DATA_SHEET_PROXY_URL을 설정한
 // 경우에만 동작하며, 미설정 시 조용히 아무 일도 하지 않습니다(로컬 저장만 유지).
 async function pushToDataSheet(entity, action, payload) {
@@ -160,11 +160,6 @@ async function pushToDataSheet(entity, action, payload) {
   }
 }
 
-// 방문 기록(입장/퇴장/메모/삭제)을 구글시트 "방문기록" 탭에 반영합니다.
-async function pushVisitLogToSheet(action, payload) {
-  return pushToDataSheet("visit", action, payload);
-}
-
 // 지점(병원) 목록 전체를 구글시트 "지점목록" 탭에 반영합니다.
 // action: "upsert"(추가/수정) 또는 "delete"(삭제)
 async function pushBranchToSheet(action, payload) {
@@ -176,6 +171,5 @@ window.SheetsImport = {
   sheetRowKey,
   normalizeStatus,
   pushNoteToSheet,
-  pushVisitLogToSheet,
   pushBranchToSheet,
 };

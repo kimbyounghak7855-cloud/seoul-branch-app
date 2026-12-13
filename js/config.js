@@ -9,6 +9,14 @@
 // ============================================================
 
 window.APP_CONFIG = {
+  // ----- 구글 시트 저장소 (방문 기록·사용자·병원 명단) -----
+  // 두 값을 모두 채우면 구글 계정으로 로그인하고 방문 기록이 비공개 시트에 모입니다.
+  // 비워두면 지금처럼 이 기기에만 저장됩니다. 설정 방법은 README.md 참고.
+  // 예: "https://script.google.com/macros/s/xxx/exec"
+  SHEET_DB_URL: "https://script.google.com/macros/s/AKfycbyrubRF41VoZEotO8J-n9Jwi7Dd4gp-LzTRiVdHAhShBhBohiaoENrw8HY_Wg6aqePn1A/exec",
+  // 예: "1234567890-abc.apps.googleusercontent.com"
+  GOOGLE_CLIENT_ID: "577744775488-k86iejc3kg4dbuoa64vtak6nr7jh5fhn.apps.googleusercontent.com",
+
   // Firebase 콘솔 > 프로젝트 설정 > 일반 > 내 앱에서 복사
   FIREBASE_CONFIG: {
     apiKey: "",
@@ -45,6 +53,8 @@ window.APP_CONFIG = {
   // 예: "https://script.google.com/macros/s/yyy/exec"
   DATA_SHEET_PROXY_URL: "",
 };
+
+window.APP_CONFIG.IS_SHEET_MODE = !!(window.APP_CONFIG.SHEET_DB_URL && window.APP_CONFIG.GOOGLE_CLIENT_ID);
 
 // 키가 비어있거나 플레이스홀더면 데모(로컬 저장) 모드로 동작합니다.
 window.APP_CONFIG.IS_DEMO_MODE =

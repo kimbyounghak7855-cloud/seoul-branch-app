@@ -1,11 +1,12 @@
 // ============================================================
 // visit-stats.js — 이탈업체(서울그린·다솜·예닮·미소환경) 거래 병원 방문 집계
 //
-// 방문 기록(visits)을 병원(branches)의 경쟁사 정보와 연결해 업체별·지역별로 셉니다.
+// 방문 기록(visits)을 병원(branches)의 경쟁사 정보와 연결해 업체별·지역별·담당자별로 셉니다.
+// 세는 기준을 바꾸면 시트의 "주간보고"를 만드는 google-apps-script/sheet-db.gs도 같이 고쳐야 합니다.
 // 데이터를 새로 저장하지 않고 화면을 열 때마다 방문 기록에서 다시 계산합니다.
 //
 // 세는 기준
-// - 방문 건수와 결과별 건수: 방문 1회 = 1건 (입장 시각이 기간 안에 있는 기록)
+// - 방문 건수와 결과별 건수: 방문 1회 = 1건 (방문 일시가 기간 안에 있는 기록)
 // - 방문 병원: 같은 병원을 여러 번 방문해도 1곳
 // - 전환율: 기간 안에 "전환"이 기록된 병원 수 ÷ 방문 병원 수
 // ============================================================
@@ -76,6 +77,7 @@ function computeStats(visits, branches, from, to) {
   const branchById = new Map(branches.map((b) => [b.id, b]));
   const byVendor = new Map(TARGET_VENDORS.map((v) => [v.label, newBucket(v.label)]));
   const byRegion = new Map();
+  const byStaff = new Map();
   const total = newBucket("합계");
   let otherVisits = 0; // 이탈업체 4곳의 거래 병원이 아닌 방문
   let unlinkedVisits = 0; // 병원이 목록에서 삭제되어 업체를 알 수 없는 방문
@@ -85,10 +87,10 @@ function computeStats(visits, branches, from, to) {
     const dateKey = toDateKey(new Date(v.checkIn));
     if (dateKey < from || dateKey > to) return;
 
-    // 입장할 때 남겨둔 업체·지역을 우선 쓰고, 없으면(이전 기록) 병원 정보에서 찾습니다.
+    // 방문을 기록할 때 남겨둔 업체·지역을 우선 쓰고, 없으면(이전 기록) 병원 정보에서 찾습니다.
     const branch = branchById.get(v.branchId);
     const competitorName = v.competitorName || (branch && branch.competitorName) || "";
-    if (!competitorName && !branch) {
+    if (!competitorName && !branch && !v.snapshot) {
       unlinkedVisits++;
       return;
     }
@@ -99,18 +101,24 @@ function computeStats(visits, branches, from, to) {
     }
     const region = v.competitorRegion || (branch && branch.competitorRegion) || "지역 미상";
     if (!byRegion.has(region)) byRegion.set(region, newBucket(region));
+    const person = v.createdByEmail || v.createdBy || "";
+    if (!byStaff.has(person)) byStaff.set(person, newBucket(v.createdBy || "작성자 미상"));
+    addToBucket(byStaff.get(person), v);
     addToBucket(byVendor.get(vendor.label), v);
     addToBucket(byRegion.get(region), v);
     addToBucket(total, v);
   });
 
+  const sortedBuckets = (map) =>
+    Array.from(map.values())
+      .map(finishBucket)
+      .sort((a, b) => b.visits - a.visits || a.label.localeCompare(b.label, "ko"));
   return {
     from,
     to,
     vendors: Array.from(byVendor.values()).map(finishBucket),
-    regions: Array.from(byRegion.values())
-      .map(finishBucket)
-      .sort((a, b) => b.visits - a.visits || a.label.localeCompare(b.label, "ko")),
+    regions: sortedBuckets(byRegion),
+    staff: sortedBuckets(byStaff),
     total: finishBucket(total),
     otherVisits,
     unlinkedVisits,
@@ -165,20 +173,29 @@ function buildReport(stats) {
   const title = `이탈업체 방문 집계 (${stats.from} ~ ${stats.to})`;
   const vendorTable = tableRows("업체", stats.vendors, stats.total);
   const regionTable = tableRows("지역", stats.regions, stats.total);
+  const staffTable = tableRows("담당자", stats.staff, stats.total);
   const notes = statsNotes(stats);
   return {
     screenHtml:
       `<h3>업체별</h3><div class="visit-stats-scroll">${tableHtml(vendorTable, false)}</div>` +
       `<h3>지역별</h3>` +
       (stats.regions.length
-        ? `<div class="visit-stats-scroll">${tableHtml(regionTable, false)}</div>`
+        ? `<div class="visit-stats-scroll">${tableHtml(regionTable, false)}</div>` +
+          `<h3>담당자별</h3><div class="visit-stats-scroll">${tableHtml(staffTable, false)}</div>`
         : `<p class="hint">이 기간에 이탈업체 거래 병원 방문 기록이 없습니다.</p>`) +
       notes.map((n) => `<p class="hint">${escapeHtml(n)}</p>`).join(""),
     copyHtml:
       `<p><b>${escapeHtml(title)}</b></p><p>업체별</p>${tableHtml(vendorTable, true)}` +
       `<p>지역별</p>${tableHtml(regionTable, true)}` +
+      `<p>담당자별</p>${tableHtml(staffTable, true)}` +
       notes.map((n) => `<p>${escapeHtml(n)}</p>`).join(""),
-    copyText: [title, "", "[업체별]", tableText(vendorTable), "", "[지역별]", tableText(regionTable), "", ...notes].join("\n"),
+    copyText: [
+      title, "",
+      "[업체별]", tableText(vendorTable), "",
+      "[지역별]", tableText(regionTable), "",
+      "[담당자별]", tableText(staffTable), "",
+      ...notes,
+    ].join("\n"),
   };
 }
 
@@ -272,4 +289,4 @@ function init(dataGetter) {
   el("visit-stats-copy-btn").addEventListener("click", copyReport);
 }
 
-window.VisitStats = { OUTCOMES: VISIT_OUTCOMES, NO_OUTCOME, init, refresh, getPeriodRange, computeStats, buildReport };
+window.VisitStats = { escapeHtml, OUTCOMES: VISIT_OUTCOMES, NO_OUTCOME, init, refresh, getPeriodRange, computeStats, buildReport };

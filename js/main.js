@@ -10,13 +10,16 @@ let pinDropTarget = null; // 모달 열려있는 동안 지도 클릭 좌표 저
 let lastGeocodedAddress = null; // 현재 pinDropTarget이 어떤 주소 기준으로 설정됐는지 추적 (주소 변경 시 자동 재검색용)
 let currentVisits = []; // 모달에 열려있는 지점의 방문 기록 (실시간 구독 결과)
 let visitsUnsub = null; // 모달이 열려있는 동안의 방문 기록 구독 해제 함수
-let visitLogSignature = null; // 모달에 그려진 방문 기록의 상태 (메모만 바뀐 경우 다시 그리지 않기 위함)
+let editingVisit = null; // 방문 기록 입력칸에서 수정 중인 기록 (새 기록이면 null)
+let visitFormInitial = ""; // 입력칸을 열었을 때의 값 (쓰던 내용이 있는지 확인용)
 
 const $ = (sel) => document.querySelector(sel);
 const $all = (sel) => Array.from(document.querySelectorAll(sel));
+const esc = (value) => window.VisitStats.escapeHtml(value == null ? "" : value);
+const SHEET_MODE = window.APP_CONFIG.IS_SHEET_MODE;
 
 function showDemoBanners() {
-  if (window.APP_CONFIG.IS_DEMO_MODE) {
+  if (window.APP_CONFIG.IS_DEMO_MODE && !SHEET_MODE) {
     $("#demo-banner").hidden = false;
     $("#demo-banner-app").hidden = false;
   }
@@ -29,6 +32,30 @@ function initAuthScreen() {
   const signupForm = $("#signup-form");
   const toggleLink = $("#toggle-auth-mode");
   const errorEl = $("#auth-error");
+
+  if (SHEET_MODE) {
+    loginForm.hidden = true;
+    toggleLink.parentElement.hidden = true;
+    $("#google-login").hidden = false;
+    const showError = (message) => {
+      errorEl.textContent = message;
+      errorEl.hidden = false;
+    };
+    window.SheetDb.setAuthLostHandler((message) => {
+      closeModal();
+      exitApp();
+      showError(message);
+    });
+    window.Auth.renderGoogleButton(
+      $("#google-login-btn"),
+      (user) => {
+        errorEl.hidden = true;
+        enterApp(user);
+      },
+      showError
+    );
+    return;
+  }
 
   toggleLink.addEventListener("click", (e) => {
     e.preventDefault();
@@ -81,6 +108,8 @@ function enterApp(user) {
   $("#app-screen").hidden = false;
   $("#current-user-label").textContent = `${user.name || user.email} (${user.role || "member"})`;
   $("#admin-panel").hidden = user.role !== "admin";
+  $("#hospital-upload").hidden = !(SHEET_MODE && user.role === "admin");
+  renderLegacyUploadButton();
   // 로그인 전에는 지도 컨테이너가 display:none 상태였기 때문에 네이버 지도가
   // 0 크기로 초기화되어 있습니다. 화면이 보이게 된 직후(레이아웃 반영 후)
   // 강제로 리사이즈를 트리거해 지도가 일부만 표시되는 문제를 방지합니다.
@@ -130,7 +159,7 @@ async function subscribeToUsers() {
 // 관리자가 나를 탈퇴시켰는지 실시간 감지 — 내 계정이 사용자 목록에서
 // 사라졌다면 즉시 로그아웃 처리합니다.
 function checkSelfStillActive(users) {
-  if (!currentUser) return;
+  if (!currentUser || SHEET_MODE) return; // 시트 모드는 서버가 요청마다 권한을 확인합니다.
   const stillThere = users.some((u) => u.id === currentUser.uid || u.id === currentUser.id);
   if (!stillThere) {
     alert("관리자에 의해 계정이 탈퇴 처리되었습니다.");
@@ -142,17 +171,17 @@ function checkSelfStillActive(users) {
 function renderUserList(users) {
   const ul = $("#user-list");
   ul.innerHTML = "";
-  const myId = currentUser ? (currentUser.uid || currentUser.id) : null;
+  const myId = currentUser ? currentUser.uid || currentUser.id || currentUser.email : null;
   const pendingUsers = users.filter((u) => u.role === "pending");
   const otherUsers = users.filter((u) => u.role !== "pending");
 
   pendingUsers.forEach((u) => {
     const li = document.createElement("li");
     li.innerHTML = `
-      <span>${u.name || u.email} <small>${u.email || ""}</small> <span class="badge badge-orange">승인 대기</span></span>
+      <span>${esc(u.name || u.email)} <small>${esc(u.email)}</small> <span class="badge badge-orange">승인 대기</span></span>
       <div class="user-actions">
-        <button type="button" class="btn-small btn-primary approve-user-btn" data-uid="${u.id}">승인</button>
-        <button type="button" class="btn-small btn-danger reject-user-btn" data-uid="${u.id}" data-name="${u.name || u.email || ""}">거부</button>
+        <button type="button" class="btn-small btn-primary approve-user-btn" data-uid="${esc(u.id)}">승인</button>
+        <button type="button" class="btn-small btn-danger reject-user-btn" data-uid="${esc(u.id)}" data-name="${esc(u.name || u.email)}">거부</button>
       </div>
     `;
     ul.appendChild(li);
@@ -162,13 +191,13 @@ function renderUserList(users) {
     const li = document.createElement("li");
     const isSelf = u.id === myId;
     li.innerHTML = `
-      <span>${u.name || u.email} <small>${u.email || ""}</small></span>
+      <span>${esc(u.name || u.email)} <small>${esc(u.email)}</small></span>
       <div class="user-actions">
-        <select data-uid="${u.id}" class="role-select">
+        <select data-uid="${esc(u.id)}" class="role-select" ${isSelf && SHEET_MODE ? "disabled" : ""}>
           <option value="member" ${u.role === "member" ? "selected" : ""}>member</option>
           <option value="admin" ${u.role === "admin" ? "selected" : ""}>admin</option>
         </select>
-        <button type="button" class="btn-small btn-danger remove-user-btn" data-uid="${u.id}" data-name="${u.name || u.email || ""}" ${isSelf ? "disabled title=\"본인 계정은 여기서 탈퇴시킬 수 없습니다\"" : ""}>탈퇴</button>
+        <button type="button" class="btn-small btn-danger remove-user-btn" data-uid="${esc(u.id)}" data-name="${esc(u.name || u.email)}" ${isSelf ? "disabled title=\"본인 계정은 여기서 탈퇴시킬 수 없습니다\"" : ""}>탈퇴</button>
       </div>
     `;
     ul.appendChild(li);
@@ -176,7 +205,7 @@ function renderUserList(users) {
 
   $all(".role-select").forEach((sel) => {
     sel.addEventListener("change", async () => {
-      await window.Store.upsertUser(sel.dataset.uid, { role: sel.value });
+      await runUserAction(() => window.Store.upsertUser(sel.dataset.uid, { role: sel.value }));
     });
   });
   $all(".remove-user-btn").forEach((btn) => {
@@ -184,25 +213,34 @@ function renderUserList(users) {
       if (btn.disabled) return;
       const name = btn.dataset.name;
       if (!confirm(`${name} 님을 탈퇴 처리하시겠습니까? 이 작업은 되돌릴 수 없습니다.`)) return;
-      const uid = btn.dataset.uid;
-      await window.Store.deleteUser(uid);
-      await window.Auth.deleteAccount(uid);
+      await runUserAction(() => removeUserAccount(btn.dataset.uid));
     });
   });
   $all(".approve-user-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      await window.Store.upsertUser(btn.dataset.uid, { role: "member" });
+      await runUserAction(() => window.Store.upsertUser(btn.dataset.uid, { role: "member" }));
     });
   });
   $all(".reject-user-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const name = btn.dataset.name;
       if (!confirm(`${name} 님의 가입 신청을 거부하시겠습니까? 계정이 삭제됩니다.`)) return;
-      const uid = btn.dataset.uid;
-      await window.Store.deleteUser(uid);
-      await window.Auth.deleteAccount(uid);
+      await runUserAction(() => removeUserAccount(btn.dataset.uid));
     });
   });
+}
+
+async function removeUserAccount(uid) {
+  await window.Store.deleteUser(uid);
+  await window.Auth.deleteAccount(uid);
+}
+
+async function runUserAction(action) {
+  try {
+    await action();
+  } catch (err) {
+    alert(err.message);
+  }
 }
 
 // ---------- 필터 ----------
@@ -393,16 +431,19 @@ function renderRecentVisits() {
   ul.innerHTML = "";
   sorted.forEach((v) => {
     const li = document.createElement("li");
-    const timeLabel = v.checkOut
-      ? `입장 ${formatVisitTime(v.checkIn)} · 퇴장 ${formatVisitTime(v.checkOut)}`
-      : `입장 ${formatVisitTime(v.checkIn)} · 진행중`;
+    const details = [formatVisitTime(v.checkIn) || "일시 확인 필요", v.createdBy, v.outcome, v.unsent && "전송 대기"];
     li.innerHTML = `
-      <strong>${v.branchName || "(지점명 없음)"}</strong>
-      <span class="recent-visit-meta">${timeLabel}${v.createdBy ? ` · ${v.createdBy}` : ""}${v.outcome ? ` · ${v.outcome}` : ""}</span>
+      <strong>${esc(v.branchName || "(지점명 없음)")}</strong>
+      <span class="recent-visit-meta">${esc(details.filter(Boolean).join(" · "))}</span>
     `;
     li.addEventListener("click", () => {
-      window.MapModule.focusBranch(v.branchId);
-      openEditModal(v.branchId);
+      const branch = allBranches.find((b) => window.Store.branchKey(b) === v.branchId);
+      if (!branch) {
+        alert("이 기기의 지점 목록에 없는 병원입니다. 목록을 가져온 뒤 다시 눌러주세요.");
+        return;
+      }
+      window.MapModule.focusBranch(branch.id);
+      openEditModal(branch.id);
     });
     ul.appendChild(li);
   });
@@ -466,7 +507,8 @@ function openEditModal(id) {
     : "좌표 미설정";
   $("#delete-branch-btn").hidden = false;
   $("#visit-log-section").hidden = false;
-  startVisitsSubscription(b.id);
+  closeVisitForm();
+  startVisitsSubscription(window.Store.branchKey(b));
 
   const sheetInfo = $("#branch-sheet-info");
   if (b.source === "sheet") {
@@ -506,7 +548,14 @@ function openEditModal(id) {
   });
 }
 
+// 쓰던 방문 내용이 있으면 확인한 뒤 닫습니다.
+function cancelModal() {
+  if (isVisitFormDirty() && !confirm("저장하지 않은 방문 기록이 있습니다. 닫을까요?")) return;
+  closeModal();
+}
+
 function closeModal() {
+  closeVisitForm();
   $("#branch-modal").hidden = true;
   window.MapModule.disablePinDrop();
   stopVisitsSubscription();
@@ -514,8 +563,8 @@ function closeModal() {
 
 function initModalEvents() {
   $("#add-branch-btn").addEventListener("click", openAddModal);
-  $("#cancel-branch-btn").addEventListener("click", closeModal);
-  $("#close-branch-modal-btn").addEventListener("click", closeModal);
+  $("#cancel-branch-btn").addEventListener("click", cancelModal);
+  $("#close-branch-modal-btn").addEventListener("click", cancelModal);
 
   $("#geocode-btn").addEventListener("click", async () => {
     const address = $("#branch-address").value.trim();
@@ -570,6 +619,8 @@ function initModalEvents() {
 
   $("#branch-form").addEventListener("submit", async (e) => {
     e.preventDefault();
+    // 방문 내용을 쓰다가 아래쪽 "저장"을 눌러도 방문 기록이 사라지지 않게 같이 저장합니다.
+    if (isVisitFormDirty() && !(await saveVisitForm())) return;
     const id = $("#branch-id").value;
     const address = $("#branch-address").value.trim();
     // 주소를 수정한 뒤 다른 필드를 거치지 않고 바로 저장한 경우를 대비해
@@ -687,7 +738,8 @@ function initModalDragMove() {
   handle.addEventListener("pointercancel", stopDragging);
 }
 
-// ---------- 방문 기록(입장/퇴장) ----------
+// ---------- 방문 기록 ----------
+// checkIn이 방문 일시, note가 방문 내용입니다. (예전 "입장/퇴장" 방식 기록과 같은 이름을 씁니다)
 
 function formatVisitTime(iso) {
   if (!iso) return null;
@@ -712,123 +764,216 @@ function stopVisitsSubscription() {
     visitsUnsub = null;
   }
   currentVisits = [];
-  visitLogSignature = null;
+}
+
+function canEditVisit(v) {
+  if (!SHEET_MODE) return true;
+  return !!currentUser && (currentUser.role === "admin" || v.createdByEmail === currentUser.email);
 }
 
 function renderVisitLog(visits) {
   const ul = $("#visit-log-list");
   const sorted = [...visits].sort((a, b) => (b.checkIn || "").localeCompare(a.checkIn || ""));
-  // 메모만 바뀐 경우에는 목록을 다시 그리지 않습니다. 메모를 쓰고 바로 "방문 결과"를
-  // 누르면 메모 저장 때문에 선택 상자가 새로 그려져 클릭이 무시되는 것을 막습니다.
-  const signature = JSON.stringify(sorted.map((v) => [v.id, v.checkIn, v.checkOut, v.outcome || ""]));
-  if (signature === visitLogSignature) {
-    $all(".visit-log-item-note").forEach((el) => {
-      const visit = visits.find((v) => v.id === el.dataset.id);
-      if (visit && el !== document.activeElement) el.value = visit.note || "";
-    });
-    return;
-  }
-  visitLogSignature = signature;
   if (!sorted.length) {
-    ul.innerHTML = `<li class="empty">방문 기록이 없습니다. "입장" 버튼을 눌러 기록을 시작하세요.</li>`;
+    ul.innerHTML = `<li class="empty">방문 기록이 없습니다. "방문했다"를 눌러 기록하세요.</li>`;
     return;
   }
   ul.innerHTML = sorted
-    .map(
-      (v) => `
-      <li class="visit-log-item" data-id="${v.id}">
+    .map((v) => {
+      const who = [formatVisitTime(v.checkIn) || "일시 확인 필요", v.createdBy].filter(Boolean).join(" · ");
+      const result = (v.outcome || window.VisitStats.NO_OUTCOME) + (v.nextVisit ? ` · 다음 방문 ${v.nextVisit}` : "");
+      const buttons = `
+        <span>
+          <button type="button" class="visit-log-item-edit" data-id="${esc(v.id)}">수정</button>
+          <button type="button" class="visit-log-item-delete" data-id="${esc(v.id)}">삭제</button>
+        </span>`;
+      let sendState = "";
+      if (v.sendError) sendState = `<div class="error-text">시트에 저장되지 않음: ${esc(v.sendError)}</div>`;
+      else if (v.unsent) sendState = `<div class="visit-log-item-time">전송 대기</div>`;
+      return `
+      <li class="visit-log-item">
         <div class="visit-log-item-row">
-          <span class="visit-log-item-time">
-            입장 ${formatVisitTime(v.checkIn) || "-"} · 퇴장
-            ${v.checkOut ? formatVisitTime(v.checkOut) : `<span class="ongoing">진행중</span>`}
-          </span>
-          <button type="button" class="visit-log-item-delete" data-id="${v.id}">삭제</button>
+          <span class="visit-log-item-time">${esc(who)}</span>${canEditVisit(v) ? buttons : ""}
         </div>
-        <label class="visit-log-item-outcome-row">방문 결과
-          <select class="visit-log-item-outcome" data-id="${v.id}">
-            <option value="">${window.VisitStats.NO_OUTCOME}</option>
-            ${window.VisitStats.OUTCOMES.map((o) => `<option value="${o}" ${v.outcome === o ? "selected" : ""}>${o}</option>`).join("")}
-          </select>
-        </label>
-        <textarea class="visit-log-item-note" data-id="${v.id}" rows="2" placeholder="방문 메모 입력...">${v.note || ""}</textarea>
-      </li>
-    `
-    )
+        <div class="visit-log-item-outcome">${esc(result)}</div>
+        ${v.note ? `<div class="visit-log-item-note">${esc(v.note)}</div>` : ""}
+        ${sendState}
+      </li>`;
+    })
     .join("");
 
-  $all(".visit-log-item-note").forEach((el) => {
-    el.addEventListener("blur", async () => {
-      const id = el.dataset.id;
-      const visit = currentVisits.find((v) => v.id === id);
-      if (!visit || (visit.note || "") === el.value) return;
-      await window.Store.updateVisit(id, { note: el.value });
-      window.SheetsImport.pushVisitLogToSheet("note", { visitId: id, note: el.value }).catch((err) =>
-        console.warn("구글시트 방문기록 메모 동기화 실패:", err.message)
-      );
+  $all(".visit-log-item-edit").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (isVisitFormDirty() && !confirm("쓰던 방문 기록을 지우고 이 기록을 수정할까요?")) return;
+      openVisitForm(currentVisits.find((v) => v.id === btn.dataset.id));
     });
   });
-
-  // 방문 결과는 앱에만 저장합니다 (구글시트 "방문기록" 탭에는 결과 열이 없음).
-  $all(".visit-log-item-outcome").forEach((el) => {
-    el.addEventListener("change", async () => {
-      await window.Store.updateVisit(el.dataset.id, { outcome: el.value });
-    });
-  });
-
   $all(".visit-log-item-delete").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      const id = btn.dataset.id;
       if (!confirm("이 방문 기록을 삭제하시겠습니까?")) return;
-      await window.Store.deleteVisit(id);
-      window.SheetsImport.pushVisitLogToSheet("delete", { visitId: id }).catch((err) =>
-        console.warn("구글시트 방문기록 삭제 동기화 실패:", err.message)
-      );
+      if (editingVisit && editingVisit.id === btn.dataset.id) closeVisitForm();
+      try {
+        await window.Store.deleteVisit(btn.dataset.id);
+      } catch (err) {
+        alert(err.message);
+      }
     });
   });
 }
 
-function initVisitLogEvents() {
-  $("#visit-checkin-btn").addEventListener("click", async () => {
-    const branchId = $("#branch-id").value;
-    if (!branchId) return;
-    const branch = allBranches.find((b) => b.id === branchId);
-    const now = new Date().toISOString();
-    const createdBy = currentUser ? currentUser.name || currentUser.email : "unknown";
-    const visitId = await window.Store.addVisit({
-      branchId,
-      branchName: branch ? branch.name : "",
-      checkIn: now,
-      checkOut: null,
-      note: "",
-      outcome: "",
-      // 나중에 병원이 목록에서 삭제돼도 집계할 수 있도록 업체·지역을 함께 남깁니다.
-      competitorName: (branch && branch.competitorName) || "",
-      competitorRegion: (branch && branch.competitorRegion) || "",
-      createdBy,
-    });
-    window.SheetsImport.pushVisitLogToSheet("checkin", {
-      visitId,
-      branchName: branch ? branch.name : "",
-      checkIn: now,
-      createdBy,
-    }).catch((err) => console.warn("구글시트 방문기록 입장 동기화 실패:", err.message));
-  });
+function visitFormValue() {
+  return JSON.stringify(["#visit-time", "#visit-outcome", "#visit-note", "#visit-next"].map((sel) => $(sel).value));
+}
 
-  $("#visit-checkout-btn").addEventListener("click", async () => {
-    const branchId = $("#branch-id").value;
-    if (!branchId) return;
-    const open = [...currentVisits]
-      .filter((v) => !v.checkOut)
-      .sort((a, b) => (b.checkIn || "").localeCompare(a.checkIn || ""))[0];
-    if (!open) {
-      alert("진행 중인 입장 기록이 없습니다. 먼저 입장을 눌러주세요.");
-      return;
+function openVisitForm(visit) {
+  editingVisit = visit || null;
+  const time = formatVisitTime(visit ? visit.checkIn : new Date().toISOString());
+  $("#visit-time").value = time ? time.replace(" ", "T") : "";
+  $("#visit-outcome").value = (visit && visit.outcome) || "";
+  $("#visit-note").value = (visit && visit.note) || "";
+  $("#visit-next").value = (visit && visit.nextVisit) || "";
+  $("#visit-form-error").hidden = true;
+  $("#visit-form").hidden = false;
+  $("#visit-add-btn").hidden = true;
+  visitFormInitial = visitFormValue();
+  $("#visit-form").scrollIntoView({ block: "nearest" });
+}
+
+function closeVisitForm() {
+  editingVisit = null;
+  $("#visit-form").hidden = true;
+  $("#visit-add-btn").hidden = false;
+}
+
+function isVisitFormDirty() {
+  return !$("#visit-form").hidden && visitFormValue() !== visitFormInitial;
+}
+
+// 저장했으면 true, 입력이 잘못됐거나 저장하지 못했으면 안내를 띄우고 false
+async function saveVisitForm() {
+  const errorEl = $("#visit-form-error");
+  errorEl.hidden = true;
+  try {
+    const at = new Date($("#visit-time").value);
+    if (isNaN(at)) throw new Error("방문 일시를 입력해주세요.");
+    if (at > new Date()) {
+      throw new Error('방문 일시가 지금보다 뒤입니다. 앞으로 갈 날짜는 "다음 방문 예정일"에 적어주세요.');
     }
-    const now = new Date().toISOString();
-    await window.Store.updateVisit(open.id, { checkOut: now });
-    window.SheetsImport.pushVisitLogToSheet("checkout", { visitId: open.id, checkOut: now }).catch((err) =>
-      console.warn("구글시트 방문기록 퇴장 동기화 실패:", err.message)
-    );
+    const fields = {
+      checkIn: at.toISOString(),
+      outcome: $("#visit-outcome").value,
+      note: $("#visit-note").value.trim(),
+      nextVisit: $("#visit-next").value,
+    };
+    if (editingVisit) {
+      await window.Store.updateVisit(editingVisit.id, { ...editingVisit, ...fields });
+    } else {
+      const branch = allBranches.find((b) => b.id === $("#branch-id").value);
+      await window.Store.addVisit({
+        branchId: window.Store.branchKey(branch),
+        branchName: branch.name,
+        ...fields,
+        // 나중에 병원이 목록에서 삭제돼도 집계할 수 있도록 업체·지역을 함께 남깁니다.
+        competitorName: branch.competitorName || "",
+        competitorRegion: branch.competitorRegion || "",
+        createdBy: currentUser ? currentUser.name || currentUser.email : "unknown",
+      });
+    }
+    closeVisitForm();
+    return true;
+  } catch (err) {
+    errorEl.textContent = err.message;
+    errorEl.hidden = false;
+    errorEl.scrollIntoView({ block: "nearest" });
+    return false;
+  }
+}
+
+function initVisitLogEvents() {
+  $("#visit-outcome").innerHTML =
+    `<option value="">${window.VisitStats.NO_OUTCOME}</option>` +
+    window.VisitStats.OUTCOMES.map((o) => `<option value="${o}">${o}</option>`).join("");
+  $("#visit-add-btn").addEventListener("click", () => openVisitForm(null));
+  $("#visit-save-btn").addEventListener("click", saveVisitForm);
+  $("#visit-cancel-btn").addEventListener("click", closeVisitForm);
+  // 입력칸에서 Enter를 눌렀을 때 지점 정보 저장으로 넘어가지 않게 합니다.
+  $("#visit-form").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && e.target.tagName === "INPUT") e.preventDefault();
+  });
+}
+
+// ---------- 방문 기록 시트 저장 상태 / 예전 기록·병원 명단 올리기 ----------
+
+function renderSheetStatus(s) {
+  const el = $("#sheet-sync-status");
+  const unsent = s.unsent ? `전송 대기 ${s.unsent}건. ` : "";
+  let text = "";
+  let kind = "";
+  if (s.syncing) {
+    text = unsent + "시트와 맞추는 중...";
+  } else if (s.rejected) {
+    text = `시트에 저장되지 않은 기록이 ${s.rejected}건 있습니다. 해당 병원의 방문 기록을 확인해주세요.`;
+    kind = " error";
+  } else if (s.error) {
+    text = unsent + s.error;
+    kind = " error";
+  } else if (s.lastSyncAt) {
+    text = `시트와 맞춤 (${formatVisitTime(s.lastSyncAt.toISOString()).slice(11)})`;
+    kind = " success";
+  }
+  el.textContent = text;
+  el.className = "sync-status" + kind;
+}
+
+function renderLegacyUploadButton() {
+  const count = window.Store.getLegacyVisits().length;
+  $("#upload-legacy-btn").hidden = !count;
+  $("#upload-legacy-btn").textContent = `이 기기의 예전 기록 ${count}건 올리기`;
+}
+
+function uploadLegacyVisits() {
+  const count = window.Store.getLegacyVisits().length;
+  const name = currentUser.name || currentUser.email;
+  if (!confirm(`이 기기에 저장된 예전 방문 기록 ${count}건을 시트에 올릴까요? 작성자는 모두 "${name}"으로 기록됩니다.`)) return;
+  try {
+    window.Store.uploadLegacyVisits();
+  } catch (err) {
+    alert(err.message);
+  }
+  renderLegacyUploadButton();
+}
+
+async function uploadHospitals(file) {
+  if (!confirm(`시트의 병원 명단 전체를 "${file.name}" 내용으로 바꿀까요?`)) return;
+  const btn = $("#hospital-upload-btn");
+  const statusEl = $("#competitor-import-status");
+  btn.disabled = true;
+  statusEl.className = "sync-status";
+  statusEl.textContent = "명단을 시트에 올리는 중...";
+  try {
+    const count = await window.CompetitorImport.uploadHospitalsFile(file);
+    statusEl.className = "sync-status success";
+    statusEl.textContent = `병원 ${count}곳을 시트에 올렸습니다.`;
+  } catch (err) {
+    statusEl.className = "sync-status error";
+    statusEl.textContent = err.message;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function initSheetDbEvents() {
+  if (!SHEET_MODE) return;
+  $("#sheet-sync-btn").hidden = false;
+  $("#sheet-sync-status").hidden = false;
+  $("#sheet-sync-btn").addEventListener("click", () => window.SheetDb.sync());
+  window.SheetDb.onStatus(renderSheetStatus);
+  $("#upload-legacy-btn").addEventListener("click", uploadLegacyVisits);
+  $("#hospital-upload-btn").addEventListener("click", () => $("#hospital-upload-file").click());
+  $("#hospital-upload-file").addEventListener("change", (e) => {
+    const file = e.target.files[0];
+    e.target.value = "";
+    if (file) uploadHospitals(file);
   });
 }
 
@@ -1123,6 +1268,14 @@ function renderRouteResult(result) {
 
 function initTopBarEvents() {
   $("#logout-btn").addEventListener("click", async () => {
+    const unsent = SHEET_MODE ? window.SheetDb.getStatus().unsent : 0;
+    if (
+      unsent &&
+      !confirm(
+        `아직 시트로 보내지 못한 기록이 ${unsent}건 있습니다. 이 기기에서 같은 계정으로 다시 로그인하면 전송됩니다. 로그아웃할까요?`
+      )
+    )
+      return;
     await window.Auth.logOut();
     exitApp();
   });
@@ -1140,6 +1293,7 @@ function init() {
   initModalDragMove();
   initBranchListBulkEvents();
   initVisitLogEvents();
+  initSheetDbEvents();
   initSheetSyncEvents();
   initCompetitorImportEvents();
   initRouteEvents();
