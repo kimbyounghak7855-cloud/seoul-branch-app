@@ -832,6 +832,7 @@ function openVisitForm(visit) {
   $("#visit-outcome").value = (visit && visit.outcome) || "";
   $("#visit-note").value = (visit && visit.note) || "";
   $("#visit-next").value = (visit && visit.nextVisit) || "";
+  $("#visit-form-title").textContent = visit ? "방문 기록 수정" : "방문 기록 작성";
   $("#visit-form-error").hidden = true;
   $("#visit-form").hidden = false;
   $("#visit-add-btn").hidden = true;
@@ -843,6 +844,12 @@ function closeVisitForm() {
   editingVisit = null;
   $("#visit-form").hidden = true;
   $("#visit-add-btn").hidden = false;
+}
+
+// 쓰던 내용이 있으면 확인한 뒤 작성 칸만 닫습니다.
+function cancelVisitForm() {
+  if (isVisitFormDirty() && !confirm("저장하지 않은 방문 기록이 있습니다. 닫을까요?")) return;
+  closeVisitForm();
 }
 
 function isVisitFormDirty() {
@@ -895,7 +902,8 @@ function initVisitLogEvents() {
     window.VisitStats.OUTCOMES.map((o) => `<option value="${o}">${o}</option>`).join("");
   $("#visit-add-btn").addEventListener("click", () => openVisitForm(null));
   $("#visit-save-btn").addEventListener("click", saveVisitForm);
-  $("#visit-cancel-btn").addEventListener("click", closeVisitForm);
+  $("#visit-cancel-btn").addEventListener("click", cancelVisitForm);
+  $("#visit-close-btn").addEventListener("click", cancelVisitForm);
   // 입력칸에서 Enter를 눌렀을 때 지점 정보 저장으로 넘어가지 않게 합니다.
   $("#visit-form").addEventListener("keydown", (e) => {
     if (e.key === "Enter" && e.target.tagName === "INPUT") e.preventDefault();

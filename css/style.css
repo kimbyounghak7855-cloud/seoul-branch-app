@@ -156,12 +156,12 @@ body {
   overflow: auto; resize: both;
 }
 /* 제목 표시줄을 드래그 핸들로 사용 — 커서로 잡아서 모달을 이동할 수 있습니다. */
-.modal-box h2 { margin: 0 0 12px; font-size: 17px; cursor: move; user-select: none; touch-action: none; padding-right: 28px; }
-/* 모달 오른쪽 위 닫기(X) 버튼 */
+.modal-box h2 { margin: 0 0 12px; font-size: 17px; cursor: move; user-select: none; touch-action: none; padding-right: 84px; }
+/* 모달 오른쪽 위 닫기 버튼 — 아래로 스크롤해도 항상 보입니다. */
 .modal-close-btn {
-  position: absolute; top: 14px; right: 14px; width: 28px; height: 28px;
-  border: none; background: none; color: var(--muted); font-size: 22px; line-height: 1;
-  cursor: pointer; border-radius: 6px;
+  position: sticky; top: -14px; z-index: 2; display: block; height: 36px; margin: -10px -10px -26px auto;
+  border: 1px solid var(--border); background: white; color: var(--text); font-size: 14px;
+  padding: 0 12px; cursor: pointer; border-radius: 8px;
 }
 .modal-close-btn:hover { background: #f1f5f9; color: var(--text); }
 #branch-form { display: flex; flex-direction: column; gap: 4px; }
@@ -198,6 +198,7 @@ body {
 .visit-log-item-delete:hover { color: #ef4444; }
 #visit-form { background: #fff; border: 1px solid var(--primary); border-radius: 6px; padding: 4px 10px 10px; margin-top: 10px; }
 #visit-form[hidden] { display: none; }
+#visit-form .panel-header-row { margin-top: 6px; font-size: 13px; }
 .visit-log .btn-primary { color: white; background: var(--primary); }
 #visit-form .modal-actions { margin-top: 10px; }
 #google-login-btn { display: flex; justify-content: center; min-height: 44px; margin-top: 12px; }

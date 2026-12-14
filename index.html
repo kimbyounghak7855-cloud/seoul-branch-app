@@ -212,7 +212,7 @@
   <!-- ===== 지점 추가/수정 모달 ===== -->
   <div id="branch-modal" class="modal-overlay" hidden>
     <div class="modal-box">
-      <button type="button" id="close-branch-modal-btn" class="modal-close-btn" aria-label="닫기">×</button>
+      <button type="button" id="close-branch-modal-btn" class="modal-close-btn">닫기 ×</button>
       <h2 id="branch-modal-title">신규 지점 추가</h2>
       <form id="branch-form">
         <input type="hidden" id="branch-id" />
@@ -261,6 +261,10 @@
             <button type="button" id="visit-add-btn" class="btn-small btn-primary">방문했다</button>
           </div>
           <div id="visit-form" hidden>
+            <div class="panel-header-row">
+              <strong id="visit-form-title">방문 기록 작성</strong>
+              <button type="button" id="visit-close-btn" class="btn-small">닫기 ×</button>
+            </div>
             <label for="visit-time">방문 일시</label>
             <input type="datetime-local" id="visit-time" />
             <label for="visit-outcome">방문 결과</label>
@@ -316,7 +320,7 @@
   <!-- ===== 이탈업체 방문 집계 ===== -->
   <div id="visit-stats-modal" class="modal-overlay" hidden>
     <div class="modal-box visit-stats-box">
-      <button type="button" id="close-visit-stats-btn" class="modal-close-btn" aria-label="닫기">×</button>
+      <button type="button" id="close-visit-stats-btn" class="modal-close-btn">닫기 ×</button>
       <h2>이탈업체 방문 집계</h2>
       <div class="visit-stats-controls">
         <select id="visit-stats-period" aria-label="기간">
